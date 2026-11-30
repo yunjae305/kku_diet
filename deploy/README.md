@@ -1,0 +1,121 @@
+# 오라클 클라우드 이전 (Render → 168.110.2.65)
+
+윤재 님 서버: 오라클 프리티어 `ainews-micro` (도쿄, `VM.Standard.E2.1.Micro` 1 OCPU · 1GB RAM · Ubuntu 24.04, 사용자 `ubuntu`, 공인 IP `168.110.2.65`)
+
+Render 무료 플랜은 15분 유휴 시 슬립이라 `cron-job.org` 로 계속 깨워야 했지만, 오라클 서버는 24시간 켜져 있어 크론 잡이 필요 없습니다.
+
+## 구조
+
+```
+카카오톡 → 카카오 i 오픈빌더 스킬
+        → https://168.110.2.65.sslip.io   (Caddy, 80·443, Let's Encrypt 자동 HTTPS)
+        → http://127.0.0.1:5000           (gunicorn, kku-diet.service)
+        → app.py (Flask) → 생활관 크롤러 / MongoDB Atlas(kku_diet)
+```
+
+- `deploy/kku-diet.service` — systemd 유닛(`ubuntu` 계정, `/home/ubuntu/kku_diet`, venv의 gunicorn)
+- `deploy/Caddyfile` — 도메인 → `reverse_proxy 127.0.0.1:5000`, HTTPS 자동 발급·갱신
+- `deploy/setup_oracle.sh` — 설치 스크립트(멱등, 여러 번 실행 가능)
+- `deploy/.env.example` — `.env` 템플릿
+
+`app.py`·`Procfile`·`build.sh` 등 Render용 파일은 그대로 두었습니다(Render 롤백 대비).
+
+## 0. 사전 준비 (사람이 콘솔에서 해야 하는 것)
+
+| # | 위치 | 할 일 |
+|---|---|---|
+| 1 | 오라클 콘솔 → Networking → VCN `ainews-vcn` → Security → Default Security List | **인바운드 TCP 80, 443 (소스 `0.0.0.0/0`)** 규칙 추가. 지금은 22만 열려 있어 이게 없으면 HTTPS 인증서 발급도 외부 접속도 안 됩니다. |
+| 2 | MongoDB Atlas → Network Access | 이 서버 공인 IP `168.110.2.65/32` 추가(또는 기존 Render용 규칙 유지). 없으면 `pymongo` 연결이 타임아웃 나고 `기숙사 등록`·`오늘학식` 이 실패합니다. |
+| 3 | Render 대시보드 → `kku-diet` → Environment | `MONGODB_URI` 값 복사(서버 `.env` 로 옮길 것). 키 목록: `MONGODB_URI`, 필요 시 `RECOMMEND_INTRO`·`DISCORD_WEBHOOK_*` |
+| 4 | 카카오 i 오픈빌더 | 스킬 URL을 새 도메인으로 교체(아래 4번) |
+
+## 1. 서버에 올리기
+
+```bash
+# 서버 SSH 접속 후
+git clone https://github.com/yunjae305/kku_diet.git
+cd kku_diet
+cp deploy/.env.example .env
+chmod 600 .env
+nano .env                 # MONGODB_URI 채우기
+sudo bash deploy/setup_oracle.sh
+```
+
+- 도메인을 직접 붙였다면: `sudo bash deploy/setup_oracle.sh --domain chat.example.com`
+  (DNS A 레코드가 `168.110.2.65` 를 가리켜야 인증서가 발급됩니다)
+- 앱만 먼저 확인하고 싶으면: `sudo bash deploy/setup_oracle.sh --skip-caddy`
+- 이미 clone 한 저장소를 업데이트할 때: `cd ~/kku_diet && git pull && sudo bash deploy/setup_oracle.sh`
+
+## 2. 확인
+
+```bash
+curl -s http://127.0.0.1:5000/health          # OK
+curl -s https://168.110.2.65.sslip.io/health  # OK  ← 외부에서도 한 번
+systemctl status kku-diet
+journalctl -u kku-diet -n 50 --no-pager
+```
+
+카카오 스킬은 POST라 브라우저로는 확인이 안 됩니다. 아래처럼 실제 요청을 한 번 보내면 응답 JSON 이 보입니다.
+
+```bash
+curl -s -X POST https://168.110.2.65.sslip.io/api/diet \
+  -H 'Content-Type: application/json' \
+  -d '{"userRequest":{"utterance":"오늘학식","user":{"id":"test-user"}}}'
+```
+
+- `기숙사 등록이 필요합니다` → 서버·DB 정상(등록 안 된 테스트 사용자라서 나오는 정상 응답)
+- `사용자 정보를 확인할 수 없습니다` / 500 → `MONGODB_URI` 또는 Atlas allowlist 문제
+
+## 3. 왜 워커가 1개인가
+
+`app.py` 는 주간 식단표 이미지를 프로세스 메모리(`_img_cache`)에만 캐시하고, `/api/weekly` 가 만든 키를 `/api/weekly_image/<key>` 로 다시 받아갑니다. gunicorn 워커를 2개 띄우면 두 요청이 서로 다른 워커로 가서 404(`이미지를 찾을 수 없습니다`)가 절반 확률로 납니다.
+
+그래서 유닛은 `--workers 1 --threads 4` 로 동시성을 확보합니다(1GB 서버에 2워커는 메모리도 빠듯). 워커를 늘리려면 캐시를 Redis·DB 같은 공유 저장소로 바꾼 뒤에 하세요. `deploy/kku-diet.service` 의 `KKU_DIET_WORKERS` 로 조정할 수 있습니다.
+
+## 4. 카카오 i 오픈빌더 스킬 URL 교체
+
+`https://chatbot.kakao.com` → `kku_diet` 봇 → 스킬 목록에서 각 스킬의 URL 을 `https://kku-diet.onrender.com` → `https://168.110.2.65.sslip.io` 로 변경합니다.
+
+| 스킬 | 경로 |
+|---|---|
+| 오늘학식 / 내일학식 | `/api/diet` |
+| 이번주식단 | `/api/weekly` |
+| 내정보 | `/api/myinfo` |
+| 설정 | `/api/settings` |
+| 기숙사 등록(해오름) | `/api/register/haeoreum` |
+| 기숙사 등록(모시래) | `/api/register/mosirae` |
+| 추천상품(카드) | `/api/recommend` |
+
+이미지 응답(`simpleImage`)의 `imageUrl` 은 앱이 `request.host_url` 로 만들기 때문에 스킬 URL을 바꾸면 자동으로 새 도메인으로 나갑니다. 별도 수정이 필요 없습니다.
+
+카카오 채널 관리자센터의 커스텀 메뉴에서 **URL 연결**로 쓰는 `/go/coupang` 도 `https://168.110.2.65.sslip.io/go/coupang` 으로 바꿉니다.
+
+## 5. 정리(정상 동작 확인 후)
+
+1. `cron-job.org` → `https://kku-diet.onrender.com/health` 잡 **삭제** (오라클 서버는 잠들지 않습니다)
+2. Render 대시보드 → `kku-diet` → **Suspend** (지우지 말고 남겨 두면 롤백이 쉽습니다)
+3. GitHub Actions `.github/workflows/daily.yml`(디스코드 알림 07:25)은 Render와 무관하게 계속 돌아갑니다. 옮길 필요 없습니다.
+
+## 6. 롤백
+
+1. 오픈빌더 스킬 URL 을 `https://kku-diet.onrender.com/...` 로 되돌리기
+2. Render → `kku-diet` → Resume
+3. `cron-job.org` 잡 다시 켜기
+4. 서버에서 `sudo systemctl disable --now kku-diet caddy`
+
+RSS(실제 값) / 디스크:
+```bash
+free -h; df -h /; systemctl status kku-diet --no-pager | head -5
+```
+
+## 7. 문제 해결
+
+| 증상 | 확인 |
+|---|---|
+| `https://…/health` 타임아웃 | 오라클 Security List 80·443 / `ufw status` / `journalctl -u caddy` |
+| 인증서 발급 실패 | 도메인 A 레코드, 80·443 외부 개방, Let's Encrypt rate limit(같은 도메인 반복 실패) |
+| 502 Bad Gateway | `systemctl status kku-diet`, `journalctl -u kku-diet -n 50` |
+| `기숙사 등록 완료!` 안 나옴 | Atlas allowlist(`168.110.2.65/32`), `MONGODB_URI` |
+| 식단이 안 나옴 | `curl -s -o /dev/null -w '%{http_code}' https://dorm.kku.ac.kr` (학교 사이트 차단/개편 여부) |
+| 주간 이미지 404 | 워커가 2개 이상인지 확인(위 3번) |
+| 메모리 부족(OOM) | `free -h`, `journalctl -k | grep -i oom`, 스왑 확인(`swapon --show`) |
