@@ -256,9 +256,9 @@ cat <<EOF
   카카오 스킬  : https://$DOMAIN/api/diet  (오픈빌더 스킬 URL 을 이 주소로 교체)
 
 남은 일(체크리스트는 deploy/README.md):
-  1. 오라클 VCN Security List 인바운드 TCP 80·443 열기
+  1. (완료됨 2026-12-01) 오라클 VCN Security List 인바운드 TCP 80·443
   2. MongoDB Atlas Network Access 에 이 서버 공인 IP 추가
-  3. 카카오 i 오픈빌더 스킬 URL 을 새 도메인으로 변경
+  3. 카카오 i 오픈빌더 스킬 URL 을 새 도메인으로 변경 → 오른쪽 위 "배포" 클릭
   4. 정상 동작 확인 후 cron-job.org 의 kku-diet.onrender.com/health 잡 삭제
   5. Render 의 kku-diet 서비스 정지(필요하면 suspend)
 EOF
