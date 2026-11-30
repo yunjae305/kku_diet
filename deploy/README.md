@@ -24,10 +24,10 @@ Render 무료 플랜은 15분 유휴 시 슬립이라 `cron-job.org` 로 계속 
 
 | # | 위치 | 할 일 |
 |---|---|---|
-| 1 | 오라클 콘솔 → Networking → VCN `ainews-vcn` → Security → Default Security List | **인바운드 TCP 80, 443 (소스 `0.0.0.0/0`)** 규칙 추가. 지금은 22만 열려 있어 이게 없으면 HTTPS 인증서 발급도 외부 접속도 안 됩니다. |
+| 1 | 오라클 콘솔 → Networking → VCN `ainews-vcn` → Default Security List | ~~인바운드 TCP 80, 443 추가~~ **2026-12-01 완료**(`0.0.0.0/0 → TCP 80`, `TCP 443` 2건, 설명 `kku_diet HTTPS (Caddy, Let's Encrypt) + Kakao chatbot skill`). 다만 이 상태에서 바깥에서 80·443이 아직 **타임아웃**이었고 22번은 정상 응답 → 인스턴스 OS 방화벽(iptables)이 막고 있는 것으로 보임. `setup_oracle.sh` 가 연다. |
 | 2 | MongoDB Atlas → Network Access | 이 서버 공인 IP `168.110.2.65/32` 추가(또는 기존 Render용 규칙 유지). 없으면 `pymongo` 연결이 타임아웃 나고 `기숙사 등록`·`오늘학식` 이 실패합니다. |
 | 3 | Render 대시보드 → `kku-diet` → Environment | `MONGODB_URI` 값 복사(서버 `.env` 로 옮길 것). 키 목록: `MONGODB_URI`, 필요 시 `RECOMMEND_INTRO`·`DISCORD_WEBHOOK_*` |
-| 4 | 카카오 i 오픈빌더 | 스킬 URL을 새 도메인으로 교체(아래 4번) |
+| 4 | 카카오 i 오픈빌더 | 스킬 URL을 새 도메인으로 교체 + **배포** (아래 4번) |
 
 ## 1. 서버에 올리기
 
@@ -74,17 +74,23 @@ curl -s -X POST https://168.110.2.65.sslip.io/api/diet \
 
 ## 4. 카카오 i 오픈빌더 스킬 URL 교체
 
-`https://chatbot.kakao.com` → `kku_diet` 봇 → 스킬 목록에서 각 스킬의 URL 을 `https://kku-diet.onrender.com` → `https://168.110.2.65.sslip.io` 로 변경합니다.
+`https://chatbot.kakao.com` → 봇 **오늘의 학식**(bot id `69ae594dd74145796c8257ea`) → 스킬 → 스킬 목록에서 아래 7개 스킬의 URL 을 `https://kku-diet.onrender.com` → `https://168.110.2.65.sslip.io` 로 변경합니다. 커스텀 헤더는 모두 비어 있어 URL만 바꾸면 됩니다.
 
-| 스킬 | 경로 |
-|---|---|
-| 오늘학식 / 내일학식 | `/api/diet` |
-| 이번주식단 | `/api/weekly` |
-| 내정보 | `/api/myinfo` |
-| 설정 | `/api/settings` |
-| 기숙사 등록(해오름) | `/api/register/haeoreum` |
-| 기숙사 등록(모시래) | `/api/register/mosirae` |
-| 추천상품(카드) | `/api/recommend` |
+**URL 을 고친 뒤 상단 "배포"를 눌러야 실제 카카오톡에 반영됩니다.**
+
+| 스킬 | 현재 URL | 사용 중인 블록 |
+|---|---|---|
+| 식단_조회_스킬 | `/api/diet` | 오늘학식, 내일학식 |
+| 이번주학식_조회 | `/api/weekly` | 이번주학식 |
+| 해오름등록 | `/api/register/haeoreum` | 해오름학사등록 |
+| 모시래등록 | `/api/register/mosirae` | 모시래학사등록 |
+| 내정보조회 | `/api/myinfo` | 내정보 |
+| 설정 | `/api/settings` | 설정 |
+| 쿠팡핫딜추천 | `/api/recommend` | 기숙사필수템 |
+
+시나리오 구성: 기본 시나리오(웰컴·폴백·탈출 블록) + 시나리오 01(위 8블록). 02·03은 비어 있습니다.
+
+챗봇 관리자센터 왼쪽 "오류 내역"이 **카카오톡 채널로 스킬 오류 알림을 수신 중**으로 설정돼 있어, 컷오버 중에는 오류 알림이 채널로 갈 수 있습니다.
 
 이미지 응답(`simpleImage`)의 `imageUrl` 은 앱이 `request.host_url` 로 만들기 때문에 스킬 URL을 바꾸면 자동으로 새 도메인으로 나갑니다. 별도 수정이 필요 없습니다.
 
@@ -112,7 +118,7 @@ free -h; df -h /; systemctl status kku-diet --no-pager | head -5
 
 | 증상 | 확인 |
 |---|---|
-| `https://…/health` 타임아웃 | 오라클 Security List 80·443 / `ufw status` / `journalctl -u caddy` |
+| `https://…/health` 타임아웃 | 오라클 Security List 80·443 / **인스턴스 iptables(`sudo iptables -L INPUT -n -v`)** / `ufw status` / `journalctl -u caddy` |
 | 인증서 발급 실패 | 도메인 A 레코드, 80·443 외부 개방, Let's Encrypt rate limit(같은 도메인 반복 실패) |
 | 502 Bad Gateway | `systemctl status kku-diet`, `journalctl -u kku-diet -n 50` |
 | `기숙사 등록 완료!` 안 나옴 | Atlas allowlist(`168.110.2.65/32`), `MONGODB_URI` |
