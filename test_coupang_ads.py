@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import hmac
 import os
@@ -220,6 +221,32 @@ class AdStoreTests(unittest.TestCase):
             {"source": "coupang_api", "active": True, "ad_id": {"$nin": ["cp-1", "cp-2"]}},
         )
         self.assertEqual(self.col.update_one.call_args.args[0], {"ad_id": "cp-2", "source": "coupang_api"})
+
+
+
+class WeeklyAdTests(unittest.TestCase):
+    """이번주학식 응답: 식단표 이미지 아래에 상품 카드가 붙고, 상품 조회가 실패해도 이미지는 나간다."""
+
+    AD = {"title": "멀티탭", "description": "5,500원", "link": "https://link.coupang.com/a/x",
+          "image_url": "https://static.coupangcdn.com/thumb.jpg"}
+
+    def post_weekly(self, ad_side_effect):
+        import app
+        app._img_cache.clear()
+        app._weekly_image_cache.clear()
+        body = {"userRequest": {"utterance": "이번주학식", "user": {"id": "u1"}}}
+        with mock.patch.object(app, "get_user_dorm", return_value="mosirae"), \
+                mock.patch.object(app, "get_week_data", return_value=({}, datetime.date(2026, 11, 30), {})), \
+                mock.patch("image_gen.generate_weekly_image", return_value=b"png"), \
+                mock.patch.object(app, "get_random_ad", side_effect=ad_side_effect):
+            res = app.app.test_client().post("/api/weekly", json=body)
+        return [list(o.keys())[0] for o in res.get_json()["template"]["outputs"]]
+
+    def test_weekly_appends_product_card_below_image(self):
+        self.assertEqual(self.post_weekly([self.AD]), ["simpleImage", "basicCard"])
+
+    def test_weekly_sends_image_only_when_ad_lookup_fails(self):
+        self.assertEqual(self.post_weekly(RuntimeError("mongo down")), ["simpleImage"])
 
 
 if __name__ == "__main__":

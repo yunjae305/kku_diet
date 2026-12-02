@@ -56,22 +56,28 @@ def _make_response(text, quick_replies=None):
     return jsonify(res)
 
 
-def _make_image_response(image_url):
-    """카카오 simpleImage 응답을 생성합니다."""
-    res = {
-        "version": "2.0",
-        "template": {
-            "outputs": [
-                {
-                    "simpleImage": {
-                        "imageUrl": image_url,
-                        "altText": "이번주 식단표",
-                    }
-                }
-            ]
-        },
-    }
-    return jsonify(res)
+def _make_image_response(image_url, ad=None):
+    """카카오 simpleImage 응답을 생성합니다. ad가 있으면 이미지 아래에 상품 카드를 붙입니다."""
+    outputs = [
+        {
+            "simpleImage": {
+                "imageUrl": image_url,
+                "altText": "이번주 식단표",
+            }
+        }
+    ]
+    if ad:
+        outputs.append(_make_ad_card(ad))
+    return jsonify({"version": "2.0", "template": {"outputs": outputs}})
+
+
+def _pick_weekly_ad():
+    """이번주 식단표 아래에 붙일 상품. 조회에 실패해도 식단표는 나가야 하므로 None을 돌려줍니다."""
+    try:
+        return get_random_ad()
+    except Exception as e:
+        print(f"[weekly_api] 상품 조회 오류: {e}")
+        return None
 
 
 # 쿠팡 파트너스 상품 카드 설정
@@ -85,8 +91,8 @@ _RECOMMEND_INTRO = os.environ.get(
 )
 
 
-def _make_ad_response(ad):
-    """이미지가 있으면 basicCard, 없으면 textCard로 상품을 응답합니다.
+def _make_ad_card(ad):
+    """이미지가 있으면 basicCard, 없으면 textCard 출력 하나를 만듭니다.
 
     표시광고 지침에 따라 설명 끝에는 항상 파트너스 활동 문구를 붙입니다.
     """
@@ -113,12 +119,16 @@ def _make_ad_response(ad):
     if image_url:
         card["thumbnail"] = {"imageUrl": image_url, "link": {"web": ad["link"]}}
         card_type = "basicCard"
+    return {card_type: card}
 
+
+def _make_ad_response(ad):
+    """추천 안내 문구와 상품 카드로 응답합니다."""
     outputs = []
     intro = _RECOMMEND_INTRO.strip()
     if intro:
         outputs.append({"simpleText": {"text": intro}})
-    outputs.append({card_type: card})
+    outputs.append(_make_ad_card(ad))
 
     return jsonify({"version": "2.0", "template": {"outputs": outputs}})
 
@@ -197,7 +207,7 @@ def weekly_api():
             _weekly_image_cache[payload_key] = (now, cached_key)
             base_url = request.host_url.replace("http://", "https://")
             image_url = f"{base_url}api/weekly_image/{cached_key}"
-            return _make_image_response(image_url)
+            return _make_image_response(image_url, _pick_weekly_ad())
 
     # 이미지 생성 후 메모리 캐시에 저장
     try:
@@ -214,7 +224,7 @@ def weekly_api():
     # 카카오에 이미지 URL 반환 (https 강제)
     base_url = request.host_url.replace("http://", "https://")
     image_url = f"{base_url}api/weekly_image/{key}"
-    return _make_image_response(image_url)
+    return _make_image_response(image_url, _pick_weekly_ad())
 
 
 @app.route('/api/weekly_image/<key>', methods=['GET'])
