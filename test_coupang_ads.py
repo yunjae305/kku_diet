@@ -249,5 +249,24 @@ class WeeklyAdTests(unittest.TestCase):
         self.assertEqual(self.post_weekly(RuntimeError("mongo down")), ["simpleImage"])
 
 
+class ImageResolveTests(unittest.TestCase):
+    """카카오 썸네일은 302를 따라가지 않으므로 ads-partners 이미지는 실제 주소로 바꿔 저장한다."""
+
+    SRC = "https://ads-partners.coupang.com/image1/abc"
+    REAL = "https://img1a.coupangcdn.com/image/retail/images/x.jpg"
+
+    def test_redirecting_image_is_replaced_with_its_target(self):
+        get = mock.Mock(return_value=mock.Mock(status_code=302, headers={"Location": self.REAL}))
+        self.assertEqual(refresh.resolve_image_url(self.SRC, get=get), self.REAL)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+
+    def test_keeps_original_on_failure_and_skips_other_hosts(self):
+        failing = mock.Mock(side_effect=refresh.requests.RequestException("timeout"))
+        self.assertEqual(refresh.resolve_image_url(self.SRC, get=failing), self.SRC)
+        untouched = mock.Mock()
+        self.assertEqual(refresh.resolve_image_url(self.REAL, get=untouched), self.REAL)
+        untouched.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
