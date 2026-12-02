@@ -1,0 +1,20 @@
+[Unit]
+Description=kku_diet — 쿠팡 파트너스 API로 기숙사필수템 추천 상품 갱신
+Documentation=https://github.com/yunjae305/kku_diet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# kku-coupang-refresh.timer 가 하루 한 번 실행합니다.
+# API 호출 제한(계정 단위 시간당 약 30회) 때문에 실패해도 자동 재시도(Restart=)는 하지 않습니다.
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/kku_diet
+EnvironmentFile=/home/ubuntu/kku_diet/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/kku_diet/.venv/bin/python /home/ubuntu/kku_diet/refresh_coupang_ads.py
+TimeoutStartSec=10min
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kku-coupang-refresh

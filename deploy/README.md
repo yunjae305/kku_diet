@@ -125,3 +125,29 @@ free -h; df -h /; systemctl status kku-diet --no-pager | head -5
 | 식단이 안 나옴 | `curl -s -o /dev/null -w '%{http_code}' https://dorm.kku.ac.kr` (학교 사이트 차단/개편 여부) |
 | 주간 이미지 404 | 워커가 2개 이상인지 확인(위 3번) |
 | 메모리 부족(OOM) | `free -h`, `journalctl -k | grep -i oom`, 스왑 확인(`swapon --show`) |
+
+## 8. 쿠팡 추천 상품 자동 갱신 (타이머)
+
+`기숙사필수템`(`/api/recommend`)과 `/go/coupang` 은 `refresh_coupang_ads.py` 가 쿠팡 파트너스 Open API로 찾은 상품(`source: "coupang_api"`)을 먼저 보여줍니다. 자동 상품이 하나도 없을 때만 `ads.json` 수동 상품으로 돌아갑니다.
+
+- `deploy/kku-coupang-refresh.service` — oneshot, `ubuntu` 계정, venv 파이썬으로 스크립트 한 번 실행
+- `deploy/kku-coupang-refresh.timer` — 매일 07:40 KST(+최대 10분 랜덤 지연), 꺼져 있다 켜지면 놓친 실행을 한 번 따라잡음
+- `.env` 에 `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY` 필요(`COUPANG_PARTNER_ID` 는 상품 링크에 이미 들어 있어 코드에서 쓰지 않음). 가격 상한은 `COUPANG_MAX_PRICE`(기본 `20000`)
+- 실행 한 번에 API 호출은 키워드 수(12회, 최대 15회)만큼, 2초 간격. 오류(429·401·403, `rCode` ≠ 0, 타임아웃 등)가 나면 재시도 없이 그 자리에서 멈춥니다.
+- 오류로 멈췄거나 10개 미만만 모였으면 기존 자동 상품을 비활성화하지 않습니다(모은 것만 덮어씀). 정상 실행이면 이번에 안 나온 자동 상품은 `active: false` 로 바뀝니다(삭제 아님).
+
+```bash
+# 설치(한 번만)
+sudo cp deploy/kku-coupang-refresh.service deploy/kku-coupang-refresh.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now kku-coupang-refresh.timer
+systemctl list-timers kku-coupang-refresh.timer
+
+# 지금 바로 한 번 갱신 + 결과 확인
+sudo systemctl start kku-coupang-refresh.service
+journalctl -u kku-coupang-refresh -n 40 --no-pager
+```
+
+**쿠팡 API는 계정 단위로 시간당 약 30회를 넘기면 24시간 정지되고, 정지가 3번 쌓이면 영구 차단됩니다.** 수동 실행은 1시간에 한 번만 하세요(한 번에 12회 호출). 키워드는 `refresh_coupang_ads.py` 의 `KEYWORDS` 에서 바꿉니다(15개 이하, 공백 없는 한 단어).
+
+`python seed_ads.py`·`add_ad.py` 는 수동 상품만 동기화하므로 자동 상품을 지우지 않습니다.

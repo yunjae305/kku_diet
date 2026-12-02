@@ -1,0 +1,11 @@
+[Unit]
+Description=kku_diet 쿠팡 추천 상품 매일 갱신 (07:40 KST)
+
+[Timer]
+OnCalendar=*-*-* 07:40:00 Asia/Seoul
+RandomizedDelaySec=10min
+# 서버가 꺼져 있어 놓친 실행은 부팅 후 한 번 따라잡습니다.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
