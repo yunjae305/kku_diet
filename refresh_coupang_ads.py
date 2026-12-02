@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -35,6 +36,8 @@ MIN_HEALTHY_ITEMS = 10  # 이보다 적게 모이면 기존 API 상품을 비활
 CALL_INTERVAL_SEC = 2
 TITLE_MAX = 40  # 카카오 카드 제목이 길면 잘리므로 미리 줄입니다.
 PRICE_NOTE = "가격은 매일 아침 갱신되며 쿠팡에서 바뀔 수 있어요."
+REDIRECT_IMAGE_HOST = "ads-partners.coupang.com"  # 이미지 대신 302로 실제 주소를 넘겨주는 호스트
+IMAGE_RESOLVE_TIMEOUT_SEC = 5
 
 
 def _is_coupang_link(url):
@@ -88,7 +91,22 @@ def to_ad(product, now):
     }
 
 
-def collect(keywords=KEYWORDS, search=search_products, sleep=time.sleep):
+def resolve_image_url(url, get=requests.get):
+    """ads-partners 이미지 주소는 302로 실제 이미지(coupangcdn)를 넘겨주는데, 카카오 썸네일은
+    리다이렉트를 따라가지 않아 빈 칸이 됩니다. 실제 주소를 찾아 돌려주고, 못 찾으면 원래 주소를 둡니다."""
+    if not url or (urlsplit(url).hostname or "").lower() != REDIRECT_IMAGE_HOST:
+        return url
+    try:
+        res = get(url, allow_redirects=False, timeout=IMAGE_RESOLVE_TIMEOUT_SEC)
+    except requests.RequestException:
+        return url
+    location = res.headers.get("Location", "")
+    if 300 <= res.status_code < 400 and location.startswith("https://"):
+        return location
+    return url
+
+
+def collect(keywords=KEYWORDS, search=search_products, sleep=time.sleep, resolve=resolve_image_url):
     """키워드마다 한 번 검색해 상품을 모읍니다. API 오류가 나면 남은 키워드는 건너뜁니다.
 
     반환: (상품 문서 목록, API 호출 횟수, 오류 또는 None)
@@ -112,6 +130,7 @@ def collect(keywords=KEYWORDS, search=search_products, sleep=time.sleep):
             if ad["ad_id"] in seen:
                 continue
             seen.add(ad["ad_id"])
+            ad["image_url"] = resolve(ad["image_url"])
             ads.append(ad)
             kept += 1
         print(f"- {keyword}: {len(products)}개 중 {kept}개 사용")
