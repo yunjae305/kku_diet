@@ -87,9 +87,12 @@ flowchart LR
 
 ## 추천 상품
 
-쿠팡 파트너스 상품은 `ads.json`에서 관리하고, 시드 스크립트로 MongoDB의 `kku_diet.ads` 컬렉션에 동기화합니다.
+쿠팡 파트너스 상품은 두 출처가 `kku_diet.ads` 컬렉션에 함께 들어갑니다.
 
-`/api/recommend`는 `active: true`인 상품 중 하나를 `$sample`로 무작위 선택합니다.
+- 자동 상품(`source: "coupang_api"`): `refresh_coupang_ads.py`가 매일 한 번 쿠팡 파트너스 Open API로 기숙사·자취 필수템을 검색해 `COUPANG_MAX_PRICE`(기본 20,000원) 이하 상품을 넣습니다. 서버 타이머 설정은 [deploy/README.md](deploy/README.md#8-쿠팡-추천-상품-자동-갱신-타이머)를 참고하세요.
+- 수동 상품: `ads.json`에서 관리하고, 시드 스크립트로 동기화합니다.
+
+`/api/recommend`는 `active: true`인 자동 상품 중 하나를 `$sample`로 무작위 선택하고, 자동 상품이 없을 때만 수동 상품에서 고릅니다.
 이미지가 있으면 카카오 `basicCard`, 없으면 `textCard`로 응답하며 두 형식 모두 상품 링크 버튼과 파트너스 안내를 포함합니다.
 `basicCard`는 `thumbnail`이 필수이므로 이미지가 없는 상품에는 사용하지 않습니다.
 
@@ -146,7 +149,7 @@ python seed_ads.py          # ads.json 내용을 DB에 반영
 python seed_ads.py --list   # DB에 등록된 상품 확인
 ```
 
-`ads.json`을 직접 편집했거나 상품을 지운 경우에 사용합니다. `ads.json`에 없는 상품은 DB에서 삭제해 파일과 DB 상태를 일치시킵니다.
+`ads.json`을 직접 편집했거나 상품을 지운 경우에 사용합니다. `ads.json`에 없는 수동 상품은 DB에서 삭제해 파일과 DB 상태를 일치시킵니다. 자동 상품(`source: "coupang_api"`)은 건드리지 않습니다.
 
 카드 설명 끝에는 표시광고 지침에 따라 파트너스 활동 문구가 항상 자동으로 붙습니다.
 
@@ -180,6 +183,8 @@ kku_diet/
 ├── add_ad.py           # 링크 하나를 상품 목록에 추가하는 스크립트
 ├── seed_ads.py         # ads.json을 DB에 동기화하는 스크립트
 ├── ads.json            # 쿠팡 파트너스 상품 목록
+├── coupang_api.py      # 쿠팡 파트너스 Open API 검색 클라이언트
+├── refresh_coupang_ads.py # API로 추천 상품을 매일 갱신하는 스크립트
 ├── image_gen.py        # 주간 식단표 이미지 생성
 ├── fonts/              # 이미지 생성용 한글 폰트
 ├── build.sh            # Render 빌드 스크립트
