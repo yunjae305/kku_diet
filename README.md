@@ -243,3 +243,7 @@ RECOMMEND_INTRO=기숙사 생활에 요긴한 물건들을 모아봤어요.
 - MongoDB를 이용한 사용자 설정 관리
 - 이미지 생성 및 단기 캐싱
 - 배포 환경에서 발생한 오류 추적과 개선
+
+## 오픈소스 고지
+
+- [certifi](https://github.com/certifi/python-certifi)는 `requests`가 사용하는 간접 의존성으로, [MPL-2.0](https://www.mozilla.org/MPL/2.0/) 라이선스를 따르며 수정 없이 사용합니다.
